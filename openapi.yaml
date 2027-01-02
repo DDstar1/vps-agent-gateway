@@ -1,9 +1,11 @@
 openapi: 3.0.3
 info:
   title: VPS Agent Gateway
-  version: 1.0.0
+  version: 2.0.0
 servers:
-  - url: http://127.0.0.1:8787
+  - url: https://{host}
+    variables:
+      host: {default: vps-mcp.192-0-2-10.sslip.io}
 security:
   - bearerAuth: []
 paths:
@@ -29,6 +31,8 @@ paths:
       responses:
         '200': {description: Command result}
         '401': {description: Unauthorized}
+        '429': {description: Rate limited}
+        '503': {description: Audit log unavailable, command not run}
   /v1/audit:
     get:
       summary: Read recent command audit records

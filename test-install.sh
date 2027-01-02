@@ -47,5 +47,8 @@ if fail=yes bash "$dir/helper" example.org test@example.org; then exit 1; fi
 bash "$dir/helper" example.org test@example.org
 grep -Fq 'location = /health' "$site"
 grep -Fq 'https://example.org$request_uri' "$site"
-[[ $(grep -c proxy_pass "$site") == 1 ]]
+grep -Fq "include $dir/nginx/snippets/vps-agent-gateway.conf;" "$site"
+[[ $(grep -c proxy_pass "$dir/nginx/snippets/vps-agent-gateway.conf") == 3 ]]
+# Upgrading a generated site must work without an email.
+bash "$dir/helper" example.org ''
 echo "Simulated existing site, rollback and new site passed"

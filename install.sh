@@ -25,7 +25,7 @@ fi
 base=/opt/vps-agent-gateway
 env_file=/etc/vps-agent-gateway.env
 unit=vps-agent-gateway.service
-packages=(openssl ca-certificates python3 curl iproute2 passwd)
+packages=(openssl ca-certificates python3 curl iproute2 passwd sudo)
 if [[ -n $domain ]]; then
   packages+=(nginx certbot python3-certbot-nginx)
   if command -v nginx >/dev/null; then nginx -t; fi
@@ -61,6 +61,12 @@ fi
 if ! id -u vps-agent >/dev/null 2>&1; then
   useradd --system --user-group --home-dir "$base" --shell /usr/sbin/nologin vps-agent
 fi
+# Full root for the service account: anyone holding the key controls this server.
+sudoers=$(mktemp)
+printf 'vps-agent ALL=(ALL:ALL) NOPASSWD: ALL\n' >"$sudoers"
+visudo -cf "$sudoers" >/dev/null || die "Invalid sudoers rule"
+install -m 0440 -o root -g root "$sudoers" /etc/sudoers.d/vps-agent-gateway
+rm -f "$sudoers"
 install -d -m 0755 "$base" "$base/vps_agent"
 install -d -m 0750 -o vps-agent -g vps-agent /var/log/vps-agent-gateway
 install -m 0644 vps_agent/server.py "$base/vps_agent/server.py"
@@ -86,4 +92,5 @@ if ((fresh)); then
 fi
 if [[ -n $domain ]]; then
   bash https.sh "$domain" "$email"
+  echo "VPS_AGENT_URL=https://$domain"
 fi

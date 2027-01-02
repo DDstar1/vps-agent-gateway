@@ -1,5 +1,5 @@
 [Unit]
-Description=Private VPS Agent Gateway
+Description=VPS Agent Gateway (key grants root)
 After=network-online.target
 Wants=network-online.target
 
@@ -12,11 +12,8 @@ EnvironmentFile=/etc/vps-agent-gateway.env
 ExecStart=/usr/bin/python3 /opt/vps-agent-gateway/vps_agent/server.py
 Restart=on-failure
 RestartSec=3
-NoNewPrivileges=true
-PrivateTmp=true
-ProtectSystem=full
-ProtectHome=false
-ReadWritePaths=/var/log/vps-agent-gateway
+StateDirectory=vps-agent-gateway
+StateDirectoryMode=0750
 
 [Install]
 WantedBy=multi-user.target

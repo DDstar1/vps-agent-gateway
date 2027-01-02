@@ -61,10 +61,10 @@ if __name__ == "__main__":
             request = urllib.request.Request(base + path, method=method)
             try:
                 with opener.open(request, timeout=10):
-                    raise SystemExit(f"Unexpected public access to {path}")
+                    raise SystemExit(f"Unauthenticated access to {path}")
             except urllib.error.HTTPError as error:
-                if error.code not in (403, 404):
+                if error.code != 401:
                     raise
-        print("HTTPS health passed and private routes returned 403 or 404")
+        print("HTTPS health passed and API routes rejected requests without a key")
     else:
         raise SystemExit("Use local ENV_FILE or https HOSTNAME")

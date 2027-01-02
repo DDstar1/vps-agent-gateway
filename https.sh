@@ -50,10 +50,12 @@ if ((!managed)); then
   if awk -v host="$domain" '$1=="server_name" {
       for(i=2;i<=NF;i++) {sub(/;$/, "", $i); if ($i==host) found=1}
     } END {exit !found}' <<< "$config"; then
-    echo "⚠️  Existing site detected. Its configuration was not changed."
-    echo "👉 In its port 443 server block, remove any /health location, add:"
-    echo "    include $snippet;"
-    echo "then run: nginx -t && systemctl reload nginx"
+    if ! grep -Fq "include $snippet;" <<< "$config"; then
+      echo "⚠️  Existing site detected. Its configuration was not changed."
+      echo "👉 In its port 443 server block, remove any /health location, add:"
+      echo "    include $snippet;"
+      echo "then run: nginx -t && systemctl reload nginx"
+    fi
     nginx -t && systemctl reload nginx
     python3 -I verify.py https "$domain"
     echo "🌐 Public API URL: https://$domain"

@@ -93,4 +93,21 @@ fi
 if [[ -n $domain ]]; then
   bash https.sh "$domain" "$email"
   echo "🌐 VPS_AGENT_URL=https://$domain"
+elif ((fresh)); then
+  # Find the hostname of the Nginx server block that serves the gateway.
+  host=
+  if command -v nginx >/dev/null; then
+    config=$(nginx -T 2>/dev/null || true)
+    host=$(awk '
+      /^[[:space:]]*server[[:space:]]*(\{|$)/ {name=""; found=0}
+      $1=="server_name" && $2!="_;" {name=$2; sub(/;$/, "", name)}
+      $1=="include" && $2=="/etc/nginx/snippets/vps-agent-gateway.conf;" {found=1}
+      found && name!="" && !done {print name; done=1}
+    ' <<< "$config")
+  fi
+  if [[ -n $host ]]; then
+    echo "🌐 VPS_AGENT_URL=https://$host"
+  else
+    echo "ℹ️  No public URL found. Local URL: http://127.0.0.1:8787"
+  fi
 fi

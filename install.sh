@@ -1,40 +1,89 @@
 #!/usr/bin/env bash
 set -euo pipefail
-
+cd "$(dirname "$0")"
+die() { echo "Error: $*" >&2; exit 1; }
+domain=
+email=
+rotate=0
+while (($#)); do
+  case "$1" in
+    --https) domain=${2:?Missing hostname}; shift ;;
+    --email) email=${2:?Missing email}; shift ;;
+    --reinstall) rotate=1 ;;
+    --help) echo "sudo ./install.sh [--https hostname --email address] [--reinstall]"; exit ;;
+    *) die "Unknown option $1. See --help." ;;
+  esac
+  shift
+done
+if [[ -n $domain ]]; then
+  label='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
+  [[ $domain =~ ^($label\.)+[a-z]{2,63}$ && ${#domain} -le 253 ]] || die "Use a lowercase DNS hostname without scheme or path."
+  getent ahostsv4 "$domain" >/dev/null || die "No IPv4 DNS record for $domain"
+fi
+((EUID == 0)) || die "Run with sudo"
+[[ -d /run/systemd/system ]] && command -v apt-get >/dev/null || die "Requires Ubuntu/Debian with systemd and apt"
 base=/opt/vps-agent-gateway
 env_file=/etc/vps-agent-gateway.env
-rotate=0
-if [[ "${1:-}" == "--reinstall" ]]; then rotate=1; fi
-install -d -m 0755 "$base" /var/log/vps-agent-gateway
-if ! id -u vps-agent >/dev/null 2>&1; then useradd --system --home-dir "$base" --shell /usr/sbin/nologin vps-agent; fi
-cp -a vps_agent systemd "$base/"
-chown -R root:root "$base"
-chmod 0755 "$base/vps_agent/server.py"
-chown vps-agent:vps-agent /var/log/vps-agent-gateway
-chmod 0750 /var/log/vps-agent-gateway
-first_install=0
-if [[ ! -e "$env_file" || "$rotate" == 1 ]]; then
-  first_install=1
-  install -m 0600 /dev/null "$env_file"
-  key=$(openssl rand -hex 32)
-  printf 'VPS_AGENT_KEY=%s\nVPS_AGENT_HOST=127.0.0.1\nVPS_AGENT_PORT=8787\n' "$key" > "$env_file"
+unit=vps-agent-gateway.service
+packages=(openssl ca-certificates python3 curl iproute2 passwd)
+if [[ -n $domain ]]; then
+  packages+=(nginx certbot python3-certbot-nginx)
+  if command -v nginx >/dev/null; then nginx -t; fi
+  if command -v ss >/dev/null; then
+    listeners=$(ss -Hltpn '( sport = :80 or sport = :443 )')
+    if grep -v nginx <<< "$listeners" | grep -q '[^ ]'; then
+      die "Another service uses port 80 or 443. Check ss -ltpn."
+    fi
+  fi
 fi
-chown root:vps-agent "$env_file"
-chmod 0640 "$env_file"
-cp "$base/systemd/vps-agent-gateway.service" /etc/systemd/system/vps-agent-gateway.service
+missing=()
+for package in "${packages[@]}"; do
+  if [[ $(dpkg-query -W -f='${Status}' "$package" 2>/dev/null || true) != 'install ok installed' ]]; then
+    missing+=("$package")
+  fi
+done
+if ((${#missing[@]})); then
+  apt-get update
+  DEBIAN_FRONTEND=noninteractive apt-get install -y "${missing[@]}"
+fi
+/usr/bin/python3 -I -c 'import sys; sys.exit(sys.version_info < (3, 9))' || die "Python 3.9+ required"
+if ! systemctl is-active --quiet "$unit"; then
+  busy=$(ss -Hltn 'sport = :8787')
+  [[ -z $busy ]] || die "Port 8787 already occupied"
+fi
+if [[ -e $env_file ]]; then
+  grep -qx 'VPS_AGENT_HOST=127.0.0.1' "$env_file" &&
+    grep -qx 'VPS_AGENT_PORT=8787' "$env_file" || die "Review custom listener in $env_file before upgrading"
+  if ((!rotate)); then
+    grep -Eq '^VPS_AGENT_KEY=[[:alnum:]_-]{32,}$' "$env_file" || die "Check existing key in $env_file"
+  fi
+fi
+if ! id -u vps-agent >/dev/null 2>&1; then
+  useradd --system --user-group --home-dir "$base" --shell /usr/sbin/nologin vps-agent
+fi
+install -d -m 0755 "$base" "$base/vps_agent"
+install -d -m 0750 -o vps-agent -g vps-agent /var/log/vps-agent-gateway
+install -m 0644 vps_agent/server.py "$base/vps_agent/server.py"
+install -m 0644 "systemd/$unit" "/etc/systemd/system/$unit"
+fresh=0
+if [[ ! -e $env_file || $rotate == 1 ]]; then
+  fresh=1
+  key=$(openssl rand -hex 32)
+  tmp=$(mktemp "$env_file.XXXXXX")
+  printf 'VPS_AGENT_KEY=%s\nVPS_AGENT_HOST=127.0.0.1\nVPS_AGENT_PORT=8787\n' "$key" >"$tmp"
+  mv "$tmp" "$env_file"
+fi
+chown root:root "$env_file"
+chmod 0600 "$env_file"
 systemctl daemon-reload
-systemctl enable vps-agent-gateway
-systemctl restart vps-agent-gateway
-if [[ "$first_install" == 1 ]]; then
-  key=$(sed -n 's/^VPS_AGENT_KEY=//p' "$env_file")
-  host=$(sed -n 's/^VPS_AGENT_HOST=//p' "$env_file")
-  port=$(sed -n 's/^VPS_AGENT_PORT=//p' "$env_file")
-  echo
-  echo "VPS AGENT CREDENTIALS — COPY THESE NOW; THEY ARE SHOWN ONLY ONCE"
-  echo "VPS_AGENT_URL=http://${host}:${port}"
-  echo "VPS_AGENT_KEY=${key}"
-  echo
-  echo "The listener is localhost-only by default. Use a private tunnel or set VPS_AGENT_HOST before reinstalling for remote agents."
-else
-  echo "Already configured. The key was not displayed. Run ./install.sh --reinstall to rotate and display a new key once."
+systemctl enable "$unit"
+systemctl restart "$unit"
+systemctl is-active --quiet "$unit"
+python3 -I verify.py local "$env_file" || die "See journalctl -u $unit"
+if ((fresh)); then
+  if [[ -t 1 ]]; then printf 'Store securely: VPS_AGENT_KEY=%s\n' "$key"; fi
+  echo "Key stored in $env_file (root only)"
+fi
+if [[ -n $domain ]]; then
+  bash https.sh "$domain" "$email"
 fi

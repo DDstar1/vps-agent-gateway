@@ -1,45 +1,116 @@
 # VPS Agent Gateway
 
-`vps-agent-gateway` is a small, self-hosted command bridge for AI agents and automation tools. Install it on a VPS and give each trusted agent an API key. An authenticated caller can execute a command, receive its output and exit code, and inspect an audit record.
+A systemd service for trusted automation on Ubuntu 22.04+ or Debian 12+.
+It uses a REST API and one bearer key. Anyone with the key and access to
+the private listener can run arbitrary Bash commands as `vps-agent`.
+The optional public HTTPS site exposes only the health check. An agent
+with just the public URL and key cannot run commands or read audit logs.
+There is no native MCP transport.
 
-This project deliberately supports unrestricted shell commands because that is the requested operating model. A key is equivalent to shell access as the service user. If the service runs as `root`, a leaked key is equivalent to a root password. Keep the gateway on a private network (Tailscale, WireGuard or an SSH tunnel) whenever possible; do not expose it directly to the public internet without TLS, firewall rules and a key rotation plan.
+## Install or upgrade
 
-## Install on the VPS
-
-The installer creates a long random key automatically and prints the URL and key once at the end of the first installation. Copy them into the trusted AI agent's secret settings immediately; the installer does not print the existing key again.
-
-```sh
-Copy this project to the VPS, then install it. The installer creates a dedicated `vps-agent` user, a root-owned environment file, enables the service and starts it:
+From a trusted checkout on the VPS, run:
 
 ```sh
 sudo ./install.sh
 ```
 
+For an upgrade, first run `git pull --ff-only origin main` from the checkout.
+Normal installation preserves the key and restarts the service. Schedule
+upgrades when no commands are running. Core installation checks systemd,
+apt, Python and the listener, installs missing packages, creates the service
+account and audit directory, and enables the service at boot. It checks
+health, rejects unauthenticated requests and verifies authenticated audit
+access on 127.0.0.1:8787. The installer expects the default listener.
+Custom configurations need manual review.
+
+On a terminal the installer prints a newly generated key once. Keep it in
+a secret manager. The root-only file is `/etc/vps-agent-gateway.env`.
+To invalidate the current key and generate its replacement, run
+`sudo ./install.sh --reinstall` and update all clients. Never paste a key
+into chat. Rotation changes the file before restart, so check service
+status if the installation is interrupted.
+
+## Optional public health check
+
+Use a dedicated hostname pointing to the VPS. For example, for an IPv4
+address of 192.0.2.10 the free sslip.io pattern is
+`vps-mcp.192-0-2-10.sslip.io`. Substitute your actual address.
+Check DNS and listeners first. Allow inbound TCP 80 and 443 for HTTP
+validation and HTTPS. Keep 8787 private. The installer leaves firewalls
+unchanged. Use an IPv4 A record without an AAAA record for the generated site.
+
 ```sh
-sudo systemctl status vps-agent-gateway
+host=vps-mcp.192-0-2-10.sslip.io
+getent ahostsv4 "$host"
+sudo ss -ltpn '( sport = :80 or sport = :443 )'
 ```
 
-To rotate the key and display a new URL/key pair once:
+For a **new** site, review the [Let's Encrypt subscriber agreement](https://letsencrypt.org/repository/).
+Running the next command accepts the agreement when registering. Supply
+your real email and hostname.
 
 ```sh
-sudo ./install.sh --reinstall
+sudo ./install.sh --https "$host" --email admin@example.org
 ```
 
-The default listener is `127.0.0.1:8787`, so remote agents need a private tunnel or reverse proxy. This keeps a newly installed unrestricted shell bridge from being exposed accidentally. If you intentionally need a directly reachable listener, set `VPS_AGENT_HOST=0.0.0.0` in `/etc/vps-agent-gateway.env`, add TLS/firewall protection, and restart the service. Never put the key in a public repository or frontend bundle.
+This installs missing apt packages including Nginx, Certbot and
+python3-certbot-nginx, checks the plugin, validates Nginx, enables the
+renewal timer and obtains a certificate with the Nginx authenticator.
+It creates a dedicated site, enables it, tests and reloads Nginx, checks
+TLS locally and tests the public URL. A failed check after linking removes
+the newly created site. Packages, certificates and the local service remain.
+The generated deployment hook reloads Nginx on renewal.
 
-## API
-
-Every request needs:
-
-```http
-Authorization: Bearer <VPS_AGENT_KEY>
-```
-
-Health check:
+For an **existing** working site, including one Certbot placed in
+`sites-enabled/default`, run:
 
 ```sh
-curl http://127.0.0.1:8787/health
+sudo ./install.sh --https "$host"
 ```
+
+An exact active server name triggers verification without rewriting that
+site. Keep your existing renewal configuration. Verify from another computer
+with `curl https://YOUR_HOST/health`. Expect
+`{"ok":true,"service":"vps-agent-gateway"}`. To repeat the checks:
+
+```sh
+sudo python3 -I verify.py local /etc/vps-agent-gateway.env
+python3 -I verify.py https "$host"
+sudo systemctl status vps-agent-gateway certbot.timer
+sudo certbot certificates
+sudo nginx -t
+```
+
+### Existing site repair
+
+If localhost works but HTTPS returns 404, inspect `sudo nginx -T` and
+`ls -l /etc/nginx/sites-enabled/`. A file in sites-available alone is
+inactive. Back up the active file outside sites-enabled. In the dedicated
+hostname's HTTPS server block (listen 443 ssl), add this exact location
+once, preserving certificate directives and the HTTP redirect:
+
+```nginx
+location = /health {
+    limit_except GET { deny all; }
+    proxy_set_header Authorization "";
+    proxy_pass http://127.0.0.1:8787/health;
+}
+```
+
+Run `sudo nginx -t && sudo systemctl reload nginx` and repeat verification.
+Avoid duplicate server names. If the plugin is missing, check
+`sudo /usr/bin/certbot plugins` and use the apt version of Certbot with
+python3-certbot-nginx. For local failures inspect
+`sudo journalctl -u vps-agent-gateway -n 50`.
+
+## Private API
+
+Use a trusted private connection to the loopback listener. Set
+`VPS_AGENT_URL` to the private base URL reachable by that client and
+`VPS_AGENT_KEY` to the one shared key. Keep secrets out of logs and shell
+history. Examples below use placeholders. GET /health needs no key.
+Audit logs include command text, so avoid embedding secrets in commands.
 
 Execute a command:
 
@@ -61,26 +132,11 @@ curl http://127.0.0.1:8787/v1/audit \
 
 Audit records contain the request ID, timestamp, command, working directory, exit code, timeout state and duration. They do not contain the bearer key.
 
-## Connecting AI agents
+## Development checks
 
-Store these as server-side secrets in each AI agent:
-
-```text
-VPS_AGENT_URL=http://private-vps-address:8787
-VPS_AGENT_KEY=...
-```
-
-Agents can call the REST API directly. An MCP adapter can wrap `/v1/exec`, `/v1/audit` and `/health` as tools without putting this gateway inside any application repository.
-
-## Security and operations
-
-- Use one key per agent and rotate by restarting the service with a new key.
-- Never put `VPS_AGENT_KEY` in frontend code, a browser bundle, a public repository, a URL or a command log.
-- Prefer a dedicated service user. Grant `sudo` only if the agent must manage Docker or system services.
-- If root-level access is required, understand that this service becomes a root shell API.
-- Put the listener behind a private network or an allowlisted reverse proxy.
-- Inspect `journalctl -u vps-agent-gateway` and `/var/log/vps-agent-gateway/audit.jsonl` after setup.
-- The gateway does not manage provider credentials; those remain in the VPS service environment.
+Run `bash test-install.sh` for local authentication and simulated Nginx
+installation and rollback tests. Full installation requires a systemd VPS
+and public DNS for certificate issuance.
 
 ## License
 

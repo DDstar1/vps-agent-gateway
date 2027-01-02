@@ -45,7 +45,7 @@ existing=yes bash "$dir/helper" example.org ''
 if fail=yes bash "$dir/helper" example.org test@example.org; then exit 1; fi
 [[ ! -L $site && ! -e $dir/nginx/sites-available/vps-agent-gateway ]]
 bash "$dir/helper" example.org test@example.org
-grep -Fq 'location = /health' "$site"
+grep -Fq 'location = /health' "$dir/nginx/snippets/vps-agent-gateway.conf"
 grep -Fq 'https://example.org$request_uri' "$site"
 grep -Fq "include $dir/nginx/snippets/vps-agent-gateway.conf;" "$site"
 [[ $(grep -c proxy_pass "$dir/nginx/snippets/vps-agent-gateway.conf") == 3 ]]

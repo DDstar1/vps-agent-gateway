@@ -18,7 +18,7 @@ sed -i 's/^VPS_AGENT_KEY=.*/VPS_AGENT_KEY=wrong/' "$dir/env"
 if python3 -I verify.py local "$dir/env" 2>"$dir/error"; then exit 1; fi
 grep -q 'expected 200, got 401' "$dir/error"
 [[ ! -e $dir/audit ]]
-echo "Wrong key rejected and no command executed"
+echo "✅ Wrong key rejected and no command executed"
 
 # Run the HTTPS helper against temporary paths and stubbed service commands.
 mkdir -p "$dir/nginx"/sites-{available,enabled} "$dir/letsencrypt/live/example.org"
@@ -51,4 +51,4 @@ grep -Fq "include $dir/nginx/snippets/vps-agent-gateway.conf;" "$site"
 [[ $(grep -c proxy_pass "$dir/nginx/snippets/vps-agent-gateway.conf") == 3 ]]
 # Upgrading a generated site must work without an email.
 bash "$dir/helper" example.org ''
-echo "Simulated existing site, rollback and new site passed"
+echo "✅ Simulated existing site, rollback and new site passed"

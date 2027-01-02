@@ -194,7 +194,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main() -> None:
     if len(KEY) < 32:
-        raise SystemExit("VPS_AGENT_KEY must be at least 32 characters")
+        raise SystemExit("❌ VPS_AGENT_KEY must be at least 32 characters")
     ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
 
 

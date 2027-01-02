@@ -4,7 +4,7 @@ set -euo pipefail
 domain=$1
 [[ $domain =~ ^[a-z0-9][a-z0-9.-]*[a-z0-9]$ ]] || exit 2
 email=$2
-die() { echo "Error: $*" >&2; exit 1; }
+die() { echo "❌ Error: $*" >&2; exit 1; }
 nginx -t
 systemctl enable --now nginx
 systemctl is-active --quiet nginx
@@ -50,13 +50,13 @@ if ((!managed)); then
   if awk -v host="$domain" '$1=="server_name" {
       for(i=2;i<=NF;i++) {sub(/;$/, "", $i); if ($i==host) found=1}
     } END {exit !found}' <<< "$config"; then
-    echo "Existing site detected. Its configuration was not changed."
-    echo "In its port 443 server block, remove any /health location, add:"
+    echo "⚠️  Existing site detected. Its configuration was not changed."
+    echo "👉 In its port 443 server block, remove any /health location, add:"
     echo "    include $snippet;"
     echo "then run: nginx -t && systemctl reload nginx"
     nginx -t && systemctl reload nginx
     python3 -I verify.py https "$domain"
-    echo "Public API URL: https://$domain"
+    echo "🌐 Public API URL: https://$domain"
     exit 0
   fi
   for path in "$site" "$enabled"; do
@@ -82,7 +82,7 @@ fi
 backup=
 if ((managed)); then backup=$(mktemp); cat "$site" > "$backup"; fi
 rollback() {
-  echo "Reverting gateway site after failure" >&2
+  echo "↩️  Reverting gateway site after failure" >&2
   if [[ -n $backup ]]; then
     cat "$backup" > "$site"
   else
@@ -117,4 +117,4 @@ curl -q --noproxy '*' --resolve "$domain:443:127.0.0.1" --retry 4 --retry-all-er
 python3 -I verify.py https "$domain"
 trap - EXIT
 if [[ -n $backup ]]; then rm -f "$backup"; fi
-echo "Public API URL: https://$domain"
+echo "🌐 Public API URL: https://$domain"

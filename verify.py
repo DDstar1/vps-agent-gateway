@@ -12,11 +12,11 @@ def check(conn, path, status, key=None, method="GET"):
         conn.request(method, path, headers=headers)
         response = conn.getresponse()
         if response.status != status:
-            raise SystemExit(f"{method} {path}: expected {status}, got {response.status}")
+            raise SystemExit(f"❌ {method} {path}: expected {status}, got {response.status}")
         if path == "/health":
             data = json.loads(response.read(4096))
             if data != {"ok": True, "service": "vps-agent-gateway"}:
-                raise SystemExit("Unexpected health response")
+                raise SystemExit("❌ Unexpected health response")
     finally:
         conn.close()
 
@@ -36,7 +36,7 @@ def local(env_file):
     check(conn, "/v1/exec", 401, method="POST")
     check(conn, "/v1/audit", 401)
     check(conn, "/v1/audit", 200, settings["VPS_AGENT_KEY"])
-    print("Local health, authentication and audit access passed")
+    print("✅ Local health, authentication and audit access passed")
 
 
 if __name__ == "__main__":
@@ -56,15 +56,15 @@ if __name__ == "__main__":
             if response.status != 200 or json.loads(response.read(4096)) != {
                 "ok": True, "service": "vps-agent-gateway"
             }:
-                raise SystemExit("Unexpected HTTPS health response")
+                raise SystemExit("❌ Unexpected HTTPS health response")
         for path, method in (("/v1/audit", "GET"), ("/v1/exec", "POST")):
             request = urllib.request.Request(base + path, method=method)
             try:
                 with opener.open(request, timeout=10):
-                    raise SystemExit(f"Unauthenticated access to {path}")
+                    raise SystemExit(f"❌ Unauthenticated access to {path}")
             except urllib.error.HTTPError as error:
                 if error.code != 401:
                     raise
-        print("HTTPS health passed and API routes rejected requests without a key")
+        print("✅ HTTPS health passed and API routes rejected requests without a key")
     else:
-        raise SystemExit("Use local ENV_FILE or https HOSTNAME")
+        raise SystemExit("ℹ️  Use local ENV_FILE or https HOSTNAME")

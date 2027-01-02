@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
-die() { echo "Error: $*" >&2; exit 1; }
+die() { echo "❌ Error: $*" >&2; exit 1; }
 domain=
 email=
 rotate=0
@@ -87,10 +87,10 @@ systemctl restart "$unit"
 systemctl is-active --quiet "$unit"
 python3 -I verify.py local "$env_file" || die "See journalctl -u $unit"
 if ((fresh)); then
-  if [[ -t 1 ]]; then printf 'Store securely: VPS_AGENT_KEY=%s\n' "$key"; fi
-  echo "Key stored in $env_file (root only)"
+  if [[ -t 1 ]]; then printf '🔑 Store securely: VPS_AGENT_KEY=%s\n' "$key"; fi
+  echo "✅ Key stored in $env_file (root only)"
 fi
 if [[ -n $domain ]]; then
   bash https.sh "$domain" "$email"
-  echo "VPS_AGENT_URL=https://$domain"
+  echo "🌐 VPS_AGENT_URL=https://$domain"
 fi
